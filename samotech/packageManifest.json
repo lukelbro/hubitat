@@ -22,7 +22,15 @@
 			"namespace": "BirdsLikeWires",
 			"location": "https://raw.githubusercontent.com/birdslikewires/hubitat/main/samotech/drivers/samotech_dimmer_module_sm323.groovy",
 			"required": false,
-			"version": "1.10"
+			"version": "1.11"
+		},
+		{
+			"id": "a68087fa-498b-433d-9ffe-f85fc06873d3",
+			"name": "Samotech Dimmer Module SM309-S-2CH",
+			"namespace": "BirdsLikeWires",
+			"location": "https://raw.githubusercontent.com/birdslikewires/hubitat/main/samotech/drivers/samotech_dimmer_module_sm309_2ch.groovy",
+			"required": false,
+			"version": "1.03"
 		},
 		{
 			"id": "22c40404-a992-4c45-830b-173cae035992",

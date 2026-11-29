@@ -5,7 +5,7 @@
  */
 
 
-@Field String driverVersion = "v1.10 (6th August 2026)"
+@Field String driverVersion = "v1.11 (29th November 2026)"
 @Field boolean debugMode = false
 
 #include BirdsLikeWires.library
@@ -15,6 +15,7 @@ import groovy.transform.Field
 @Field String deviceMan = "Samotech"
 @Field String deviceType = "Dimmer Module"
 @Field Integer levelInfoLogDelta = 5
+@Field Map<String, String> externalSwitchTypes = ["00": "push_button", "01": "normal_on_off", "02": "three_way"]
 
 
 metadata {
@@ -31,6 +32,7 @@ metadata {
 		capability "Switch"
 		capability "SwitchLevel"
 
+		attribute "externalSwitchType", "enum", ["push_button", "normal_on_off", "three_way"]
 		attribute "healthStatus", "enum", ["offline", "online"]
 
 		if (debugMode) {
@@ -48,6 +50,7 @@ preferences {
 	
 	input name: "electricalMeasure", type: "bool", title: "Enable electrical measurement", description: "Requests power reporting. This will not work properly if the module is wired without neutral.", defaultValue: false
 	input name: "levelMax", type: "number", title: "Maximum level", description: "Set the maximum brightness level for the dimmer (1-100%).", range: "1..100", defaultValue: 100
+	input name: "externalSwitchType", type: "enum", title: "External switch type", description: "Select the type of physical switch wired to the dimmer module. Restart the dimmer after changing this.", options: [["00":"Push button"],["01":"Normal on/off"],["02":"Three way"]]
 
 	input name: "infoLogging", type: "bool", title: "Enable logging", defaultValue: true
 	input name: "debugLogging", type: "bool", title: "Enable debug logging", defaultValue: false
@@ -87,8 +90,30 @@ void configureSpecifics() {
 
 
 void updateSpecifics() {
+	// Called by updated() method in BirdsLikeWires.library
 
-	return
+	String switchTypeHex = settings.externalSwitchType
+
+	if (switchTypeHex == null) {
+		return	// Not chosen, so leave the device as it is.
+	}
+
+	if (!externalSwitchTypes.containsKey(switchTypeHex)) {
+		logging("${device} : External Switch Type : Unknown preference value '${switchTypeHex}'. Please choose a switch type in preferences.", "warn")
+		return
+	}
+
+	if (device.currentValue("externalSwitchType") == externalSwitchTypes[switchTypeHex]) {
+		logging("${device} : External Switch Type : Already set to ${externalSwitchTypes[switchTypeHex]}.", "debug")
+		return
+	}
+
+	logging("${device} : External Switch Type : Setting to ${externalSwitchTypes[switchTypeHex]} [${switchTypeHex}].", "debug")
+
+	ArrayList<String> cmds = []
+	cmds += zigbee.writeAttribute(0x0000, 0x8803, 0x20, zigbee.convertHexToInt(switchTypeHex), [mfgCode: 0x1224])	// external switch type
+	cmds += zigbee.readAttribute(0x0000, 0x8803, [mfgCode: 0x1224])
+	sendZigbeeCommands(cmds)
 
 }
 
@@ -104,10 +129,12 @@ void ping() {
 void refresh() {
 
 	logging("${device} : Refreshing", "debug")
-	sendZigbeeCommands([
+	ArrayList<String> cmds = [
 		"he rattr 0x${device.deviceNetworkId} 0x01 0x0006 0x0000 {}",	// state
 		"he rattr 0x${device.deviceNetworkId} 0x01 0x0008 0x0000 {}"	// level
-	])
+	]
+	cmds += zigbee.readAttribute(0x0000, 0x8803, [mfgCode: 0x1224])		// external switch type
+	sendZigbeeCommands(cmds)
 
 }
 
@@ -180,7 +207,51 @@ void processMap(Map map) {
 
 	logging("${device} : processMap() : ${map}", "trace")
 
-	if (map.cluster == "0006" || map.clusterId == "0006") {
+	if (map.cluster == "0000" || map.clusterId == "0000") {
+		// Basic
+
+		if ((map.command == "01" || map.command == "0A") && map.attrId == "8803") {
+			// External Switch Type
+
+			String switchTypeHex = "${map.value}".padLeft(2, "0").toUpperCase()
+			String switchType = externalSwitchTypes[switchTypeHex]
+
+			if (switchType) {
+
+				clearRateLimitedLog("externalSwitchTypeRead")
+
+				if (device.currentValue("externalSwitchType") != switchType) {
+					sendEvent(name: "externalSwitchType", value: switchType)
+					logging("${device} : External Switch Type : ${switchType}", "info")
+				}
+
+			} else {
+
+				logging("${device} : External Switch Type : Unknown value '${map.value}'.", "warn")
+
+			}
+
+		} else if (map.command == "01" && map.data?.size() >= 3 && map.data[0] == "03" && map.data[1] == "88") {
+			// Read Attribute Response for 0x8803 carrying an error status, such as 0x86 (unsupported attribute).
+
+			logWarnOncePerWindow("externalSwitchTypeRead", "${device} : External Switch Type : Read failed with status 0x${map.data[2]}.", 60)
+
+		} else if (map.command == "04") {
+			// Write Attribute Response
+
+			if (map.data && map.data[0] == "00") {
+				logging("${device} : External Switch Type : Accepted by device. Restart the dimmer for the change to take effect.", "warn")
+			} else {
+				logging("${device} : External Switch Type : Device rejected the change ${map.data}.", "warn")
+			}
+
+		} else {
+
+			filterThis(map)
+
+		}
+
+	} else if (map.cluster == "0006" || map.clusterId == "0006") {
 
 		if (map.command == "01" || map.command == "0A") {
 			// Relay States
